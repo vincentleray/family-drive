@@ -35,14 +35,17 @@ function doGet(e) {
   if (!id) return json_({ erreur: 'Dossier inconnu : ' + nom });
 
   var cache = CacheService.getScriptCache();
-  var cle = 'v3_dossier_' + nom;
+  var cle = 'v4_dossier_' + nom;
   var enCache = cache.get(cle);
   if (enCache) return ContentService.createTextOutput(enCache)
     .setMimeType(ContentService.MimeType.JSON);
 
   var photos = [], exif = true;
   try {
-    listerAvecRest_(id, photos);           // avec date de prise de vue (EXIF)
+    // Avec date de prise de vue (EXIF) : service avancé Drive s'il est activé,
+    // sinon API REST (demande l'autorisation « service externe »).
+    if (typeof Drive !== 'undefined') listerAvecService_(id, photos);
+    else listerAvecRest_(id, photos);
   } catch (err) {
     photos = []; exif = String(err);       // secours : date d'ajout seulement
     listerAvecDriveApp_(DriveApp.getFolderById(id), photos);
@@ -52,6 +55,21 @@ function doGet(e) {
   var corps = JSON.stringify({ dossier: nom, total: photos.length, exif: exif, photos: photos });
   if (corps.length < 100000) cache.put(cle, corps, DUREE_CACHE_S);
   return ContentService.createTextOutput(corps).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Service avancé Drive (v3), déclaré dans appsscript.json.
+function listerAvecService_(idDossier, sortie) {
+  var jeton = null;
+  do {
+    var r = Drive.Files.list({
+      q: "'" + idDossier + "' in parents and trashed = false",
+      fields: 'nextPageToken, files(id, name, mimeType, createdTime, imageMediaMetadata(time))',
+      pageSize: 1000,
+      pageToken: jeton
+    });
+    ajouterFichiers_(r.files || [], sortie, listerAvecService_);
+    jeton = r.nextPageToken;
+  } while (jeton);
 }
 
 // API REST Drive v3, appelée avec le jeton du script : donne la date de prise
@@ -69,20 +87,24 @@ function listerAvecRest_(idDossier, sortie) {
     });
     if (rep.getResponseCode() !== 200) throw new Error('Drive API ' + rep.getResponseCode() + ' : ' + rep.getContentText());
     var r = JSON.parse(rep.getContentText());
-    var fichiers = r.files || [];
-    for (var i = 0; i < fichiers.length; i++) {
-      var f = fichiers[i];
-      if (f.mimeType === DOSSIER_MIME) { listerAvecRest_(f.id, sortie); continue; }
-      if (f.mimeType.indexOf('image/') !== 0) continue;
-      sortie.push({
-        id: f.id,
-        nom: f.name,
-        date: new Date(f.createdTime).toISOString(),
-        prise: dateExif_(f.imageMediaMetadata && f.imageMediaMetadata.time)
-      });
-    }
+    ajouterFichiers_(r.files || [], sortie, listerAvecRest_);
     jeton = r.nextPageToken;
   } while (jeton);
+}
+
+// Ajoute les images d'une page de résultats ; descend dans les sous-dossiers.
+function ajouterFichiers_(fichiers, sortie, lister) {
+  for (var i = 0; i < fichiers.length; i++) {
+    var f = fichiers[i];
+    if (f.mimeType === DOSSIER_MIME) { lister(f.id, sortie); continue; }
+    if (f.mimeType.indexOf('image/') !== 0) continue;
+    sortie.push({
+      id: f.id,
+      nom: f.name,
+      date: new Date(f.createdTime).toISOString(),
+      prise: dateExif_(f.imageMediaMetadata && f.imageMediaMetadata.time)
+    });
+  }
 }
 
 // Sans le service avancé : date d'ajout seulement.

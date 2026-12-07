@@ -21,6 +21,13 @@ Transforme une vieille tablette en cadre photo, alimenté par un dossier Google 
 
 ## Paramètres d'URL
 
-`api` (obligatoire), `dossier`, `duree` (s), `ordre=recent|aleatoire`, `maj` (min), `horloge=1`, `fond=0`.
+`api` (obligatoire), `dossier`, `duree` (s), `max` (photos récentes en rotation, défaut 50, 0 = toutes),
+`recentes` (photos du double tap, défaut 30), `maj` (min), `horloge=1`, `fond=0`.
+
+## Utilisation
+
+- Tap : plein écran, puis photo suivante.
+- Double tap : les 30 dernières photos dans l'ordre, puis retour à l'aléatoire.
+- Les photos récentes reviennent plus souvent ; une photo ajoutée au dossier passe en premier.
 
 Ex. : `https://vincentleray.github.io/family-drive/?api=https://script.google.com/macros/s/XXX/exec&dossier=famille&duree=8&horloge=1`

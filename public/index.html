@@ -6,7 +6,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>Diaporama</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation; }
   .couche {
     position: absolute; top: 0; left: 0; width: 100%; height: 100%;
     background: #000 center / contain no-repeat;
@@ -17,12 +19,18 @@
     position: absolute; top: -5%; left: -5%; width: 110%; height: 110%;
     background: center / cover no-repeat; -webkit-filter: blur(30px) brightness(.5);
     filter: blur(30px) brightness(.5);
-    -webkit-transition: background-image 1.5s; transition: background-image 1.5s;
   }
   #horloge {
     position: absolute; right: 24px; bottom: 16px; color: #fff; z-index: 5;
     font: 300 48px/1 sans-serif; text-shadow: 0 2px 8px rgba(0,0,0,.7); display: none;
   }
+  #bandeau {
+    position: absolute; left: 24px; bottom: 20px; z-index: 5; color: #fff;
+    font: 20px sans-serif; text-shadow: 0 2px 8px rgba(0,0,0,.8);
+    padding: 6px 14px; border-radius: 20px; background: rgba(0,0,0,.35);
+    opacity: 0; -webkit-transition: opacity .5s; transition: opacity .5s;
+  }
+  #bandeau.visible { opacity: 1; }
   #message {
     position: absolute; top: 50%; left: 0; right: 0; text-align: center; z-index: 5;
     color: #aaa; font: 18px sans-serif; -webkit-transform: translateY(-50%); transform: translateY(-50%);
@@ -34,20 +42,29 @@
 <div class="couche" id="a"></div>
 <div class="couche" id="b"></div>
 <div id="horloge"></div>
+<div id="bandeau"></div>
 <div id="message">Chargement…</div>
 
 <script>
 /*
- * Paramètres d'URL (tous facultatifs) :
- *   api      URL /exec du script Apps Script (obligatoire)
- *   dossier  nom du dossier tel que défini dans DOSSIERS côté script
- *   duree    secondes par photo (défaut 10)
- *   ordre    "aleatoire" (défaut) ou "recent"
- *   maj      minutes entre deux rafraîchissements de la liste (défaut 15)
- *   horloge  1 pour afficher l'heure
- *   fond     0 pour désactiver le fond flouté
+ * Paramètres d'URL :
+ *   api       URL /exec du script Apps Script (obligatoire)
+ *   dossier   nom du dossier tel que défini dans DOSSIERS côté script
+ *   duree     secondes par photo (défaut 10)
+ *   max       nombre de photos les plus récentes gardées en rotation (défaut 50, 0 = toutes)
+ *   recentes  nombre de photos montrées par un double tap (défaut 30)
+ *   maj       minutes entre deux rafraîchissements de la liste (défaut 15)
+ *   horloge   1 pour afficher l'heure
+ *   fond      0 pour désactiver le fond flouté
  *
- * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&dossier=famille&duree=8&horloge=1
+ * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&duree=10&horloge=1
+ *
+ * Fonctionnement :
+ *   - Rotation aléatoire parmi les `max` photos les plus récentes, les plus
+ *     récentes revenant plus souvent (poids 3 / 2 / 1 selon leur rang).
+ *   - Une photo qui vient d'être ajoutée au dossier passe tout de suite.
+ *   - Tap simple : plein écran, puis photo suivante.
+ *   - Double tap : les `recentes` dernières photos dans l'ordre, puis retour à l'aléatoire.
  *
  * JavaScript volontairement en ES5 pour les vieux navigateurs Android.
  */
@@ -59,20 +76,29 @@ function param(nom, defaut) {
   var m = new RegExp('[?&]' + nom + '=([^&]*)').exec(location.search);
   return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : defaut;
 }
+function entier(nom, defaut, min) {
+  var v = parseInt(param(nom, String(defaut)), 10);
+  return isNaN(v) ? defaut : Math.max(min, v);
+}
 
 var cfg = {
   api: param('api', API_PAR_DEFAUT),
   dossier: param('dossier', ''),
-  duree: Math.max(3, parseInt(param('duree', '10'), 10) || 10) * 1000,
-  ordre: param('ordre', 'aleatoire'),
-  maj: Math.max(1, parseInt(param('maj', '15'), 10) || 15) * 60000,
+  duree: entier('duree', 10, 3) * 1000,
+  max: entier('max', 50, 0),
+  recentes: entier('recentes', 30, 1),
+  maj: entier('maj', 15, 1) * 60000,
   horloge: param('horloge', '0') === '1',
   fond: param('fond', '1') !== '0'
 };
 
-var photos = [], file = [], couches = [document.getElementById('a'), document.getElementById('b')];
-var active = 0, minuteur = null;
+var photos = [];      // photos en rotation, de la plus récente à la plus ancienne
+var connues = null;   // ids déjà vus (null avant le premier chargement)
+var file = [];        // file d'attente : { photo, mode }
+var couches = [document.getElementById('a'), document.getElementById('b')];
+var active = 0, minuteur = null, actuelle = null;
 var msg = document.getElementById('message');
+var bandeau = document.getElementById('bandeau');
 
 function urlImage(id) {
   var largeur = Math.min(2560, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
@@ -86,9 +112,55 @@ function melanger(t) {
   return t;
 }
 
-function remplirFile() {
-  file = photos.slice();
-  if (cfg.ordre === 'aleatoire') melanger(file);
+// Poids selon le rang : les 10 plus récentes 3x, les 20 suivantes 2x, le reste 1x.
+function poids(rang) { return rang < 10 ? 3 : (rang < 30 ? 2 : 1); }
+
+// Un tour aléatoire où les photos récentes apparaissent plus souvent,
+// sans jamais montrer deux fois la même photo d'affilée.
+function tourAleatoire() {
+  var tour = [], i, k;
+  for (i = 0; i < photos.length; i++)
+    for (k = 0; k < poids(i); k++) tour.push(photos[i]);
+  melanger(tour);
+  for (i = 1; i < tour.length; i++) {
+    if (tour[i].id !== tour[i - 1].id) continue;
+    for (k = i + 1; k < tour.length; k++) {
+      if (tour[k].id !== tour[i].id && (k + 1 >= tour.length || tour[k + 1].id !== tour[i].id)) {
+        var x = tour[i]; tour[i] = tour[k]; tour[k] = x; break;
+      }
+    }
+  }
+  if (actuelle && tour.length > 1 && tour[0].id === actuelle.id) tour.push(tour.shift());
+  var sortie = [];
+  for (i = 0; i < tour.length; i++) sortie.push({ photo: tour[i], mode: 'aleatoire' });
+  return sortie;
+}
+
+function retirerDeFile(id) {
+  for (var i = file.length - 1; i >= 0; i--) if (file[i].photo.id === id) file.splice(i, 1);
+}
+
+// Applique une nouvelle liste reçue du script.
+function majPhotos(liste) {
+  liste.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
+  if (cfg.max > 0) liste = liste.slice(0, cfg.max);
+
+  var ids = {}, i, nouvelles = [];
+  for (i = 0; i < liste.length; i++) {
+    ids[liste[i].id] = true;
+    if (connues && !connues[liste[i].id]) nouvelles.push(liste[i]);
+  }
+  photos = liste;
+  connues = ids;
+
+  // Retire de la file les photos supprimées ou sorties des `max` plus récentes.
+  for (i = file.length - 1; i >= 0; i--) if (!ids[file[i].photo.id]) file.splice(i, 1);
+
+  // Les nouvelles photos passent en tête de file, la plus récente d'abord.
+  for (i = nouvelles.length - 1; i >= 0; i--) {
+    retirerDeFile(nouvelles[i].id);
+    file.unshift({ photo: nouvelles[i], mode: 'nouvelle' });
+  }
 }
 
 function chargerListe(ensuite) {
@@ -102,7 +174,7 @@ function chargerListe(ensuite) {
       var r = JSON.parse(xhr.responseText);
       if (r.erreur) throw new Error(r.erreur);
       if (r.photos && r.photos.length) {
-        photos = r.photos;
+        majPhotos(r.photos);
         msg.style.display = 'none';
       } else if (!photos.length) {
         msg.textContent = 'Aucune photo dans le dossier.';
@@ -120,12 +192,17 @@ function chargerListe(ensuite) {
   xhr.send();
 }
 
+function afficherBandeau(texte) {
+  if (texte) { bandeau.textContent = texte; bandeau.className = 'visible'; }
+  else bandeau.className = '';
+}
+
 function suivante() {
   clearTimeout(minuteur);
   if (!photos.length) { minuteur = setTimeout(demarrer, 60000); return; }
-  if (!file.length) remplirFile();
+  if (!file.length) file = tourAleatoire();
 
-  var p = file.shift(), url = urlImage(p.id), img = new Image();
+  var el = file.shift(), p = el.photo, url = urlImage(p.id), img = new Image();
   img.onload = function () {
     var prochaine = couches[1 - active];
     prochaine.style.backgroundImage = 'url("' + url + '")';
@@ -133,15 +210,28 @@ function suivante() {
     couches[active].className = 'couche';
     if (cfg.fond) document.getElementById('flou').style.backgroundImage = 'url("' + url + '")';
     active = 1 - active;
+    actuelle = p;
+    if (el.mode === 'recentes') afficherBandeau('Dernières photos · ' + el.rang + '/' + el.total);
+    else if (el.mode === 'nouvelle') afficherBandeau('Nouvelle photo');
+    else afficherBandeau('');
     minuteur = setTimeout(suivante, cfg.duree);
   };
   img.onerror = function () { minuteur = setTimeout(suivante, 2000); }; // photo illisible : on passe
   img.src = url;
 }
 
+// Double tap : les N dernières photos dans l'ordre, puis retour à l'aléatoire.
+function montrerRecentes() {
+  if (!photos.length) return;
+  var n = Math.min(cfg.recentes, photos.length);
+  file = [];
+  for (var i = 0; i < n; i++) file.push({ photo: photos[i], mode: 'recentes', rang: i + 1, total: n });
+  suivante();
+}
+
 function demarrer() {
   if (!cfg.api) { msg.textContent = 'Paramètre « api » manquant dans le lien.'; return; }
-  chargerListe(function () { remplirFile(); suivante(); });
+  chargerListe(function () { suivante(); });
 }
 
 // Rafraîchit la liste régulièrement (nouvelles photos ajoutées au dossier).
@@ -158,19 +248,30 @@ if (cfg.horloge) {
   tic(); setInterval(tic, 10000);
 }
 
-// Toucher l'écran : plein écran, puis photo suivante.
-document.body.addEventListener('click', function () {
+// Tap simple : plein écran, puis photo suivante. Double tap : dernières photos.
+var dernierTap = 0, tapEnAttente = null;
+function pleinEcran() {
   var el = document.documentElement;
-  var fs = document.fullscreenElement || document.webkitFullscreenElement;
-  if (!fs) {
-    if (el.requestFullscreen) el.requestFullscreen();
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  } else {
-    suivante();
+  if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+  if (el.requestFullscreen) el.requestFullscreen();
+  else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  return true;
+}
+document.body.addEventListener('click', function () {
+  var maintenant = Date.now();
+  if (maintenant - dernierTap < 400) {
+    clearTimeout(tapEnAttente);
+    dernierTap = 0;
+    montrerRecentes();
+    return;
   }
+  dernierTap = maintenant;
+  // Le plein écran doit être demandé pendant le geste, pas après un délai.
+  if (pleinEcran()) { dernierTap = 0; return; }
+  tapEnAttente = setTimeout(suivante, 400);
 });
 
-// Rechargement complet une fois par nuit (évite les fuites mémoire sur un vieux navigateur).
+// Rechargement complet une fois par jour (évite les fuites mémoire sur un vieux navigateur).
 setTimeout(function () { location.reload(); }, 24 * 3600 * 1000);
 
 demarrer();

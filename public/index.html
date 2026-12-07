@@ -8,32 +8,58 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none;
     -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation; }
-  .couche {
-    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-    background: #000 center / contain no-repeat;
-    opacity: 0; -webkit-transition: opacity 1.5s ease; transition: opacity 1.5s ease;
-  }
-  .couche.visible { opacity: 1; }
+    touch-action: manipulation; font-family: sans-serif; }
+
+  /* Photos : deux couches qui se relaient en fondu, sur un fond flouté. */
   #flou {
     position: absolute; top: -5%; left: -5%; width: 110%; height: 110%;
     background: center / cover no-repeat; -webkit-filter: blur(30px) brightness(.5);
     filter: blur(30px) brightness(.5);
   }
-  #horloge {
-    position: absolute; right: 24px; bottom: 16px; color: #fff; z-index: 5;
-    font: 300 48px/1 sans-serif; text-shadow: 0 2px 8px rgba(0,0,0,.7); display: none;
+  .couche {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: transparent center / contain no-repeat;
+    opacity: 0; -webkit-transition: opacity 1.5s ease; transition: opacity 1.5s ease;
+    will-change: transform, opacity;
   }
+  .couche.visible { opacity: 1; }
+
+  /* Ken Burns : zoom lent, dans une direction tirée au hasard. */
+  @-webkit-keyframes kb-in   { from { -webkit-transform: scale(1);    } to { -webkit-transform: scale(1.12); } }
+  @keyframes         kb-in   { from { transform: scale(1);            } to { transform: scale(1.12); } }
+  @-webkit-keyframes kb-out  { from { -webkit-transform: scale(1.12); } to { -webkit-transform: scale(1);    } }
+  @keyframes         kb-out  { from { transform: scale(1.12);         } to { transform: scale(1); } }
+
+  /* Infos par-dessus les photos */
+  .info { position: absolute; z-index: 5; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+  #horloge { right: 28px; bottom: 18px; font: 300 52px/1 sans-serif; display: none; }
   #bandeau {
-    position: absolute; left: 24px; bottom: 20px; z-index: 5; color: #fff;
-    font: 20px sans-serif; text-shadow: 0 2px 8px rgba(0,0,0,.8);
-    padding: 6px 14px; border-radius: 20px; background: rgba(0,0,0,.35);
-    opacity: 0; -webkit-transition: opacity .5s; transition: opacity .5s;
+    left: 24px; bottom: 20px; font-size: 22px;
+    padding: 6px 16px; border-radius: 22px; background: rgba(0,0,0,.35);
+    opacity: 0; -webkit-transition: opacity .6s; transition: opacity .6s;
   }
   #bandeau.visible { opacity: 1; }
+  #meteo {
+    top: 20px; right: 20px; display: none; text-align: right;
+    padding: 12px 18px; border-radius: 16px; background: rgba(0,0,0,.35);
+  }
+  #meteo .ville { font-size: 16px; opacity: .85; }
+  #meteo .temp { font: 300 46px/1.1 sans-serif; }
+  #meteo .ligne { font-size: 17px; opacity: .9; margin-top: 2px; }
+  #meteo .demain { font-size: 16px; opacity: .75; margin-top: 8px; }
+
+  /* Mode nuit : grande horloge sombre, déplacée régulièrement (anti-marquage). */
+  #nuit {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 10;
+    background: #000; display: none; color: #4a4a4a; text-align: center;
+  }
+  #nuit .bloc { position: absolute; left: 0; right: 0; -webkit-transition: top 2s; transition: top 2s; }
+  #nuit .heure { font: 200 150px/1 sans-serif; }
+  #nuit .jour { font-size: 26px; margin-top: 10px; }
+
   #message {
-    position: absolute; top: 50%; left: 0; right: 0; text-align: center; z-index: 5;
-    color: #aaa; font: 18px sans-serif; -webkit-transform: translateY(-50%); transform: translateY(-50%);
+    position: absolute; top: 50%; left: 0; right: 0; text-align: center; z-index: 20;
+    color: #aaa; font-size: 18px; -webkit-transform: translateY(-50%); transform: translateY(-50%);
   }
 </style>
 </head>
@@ -41,8 +67,10 @@
 <div id="flou"></div>
 <div class="couche" id="a"></div>
 <div class="couche" id="b"></div>
-<div id="horloge"></div>
-<div id="bandeau"></div>
+<div class="info" id="meteo"></div>
+<div class="info" id="bandeau"></div>
+<div class="info" id="horloge"></div>
+<div id="nuit"><div class="bloc"><div class="heure"></div><div class="jour"></div></div></div>
 <div id="message">Chargement…</div>
 
 <script>
@@ -55,9 +83,14 @@
  *   recentes  nombre de photos montrées par un double tap (défaut 30)
  *   maj       minutes entre deux rafraîchissements de la liste (défaut 15)
  *   horloge   1 pour afficher l'heure
+ *   date      0 pour masquer la date des photos
+ *   kenburns  0 pour désactiver le zoom lent
+ *   nuit      plage du mode nuit, ex. 22-7 (défaut), 0 pour désactiver
+ *   meteo     latitude,longitude pour afficher la météo (Open-Meteo, sans clé)
+ *   ville     nom affiché au-dessus de la météo
  *   fond      0 pour désactiver le fond flouté
  *
- * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&duree=10&horloge=1
+ * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&horloge=1&meteo=48.85,2.35&ville=Paris
  *
  * Fonctionnement :
  *   - Rotation aléatoire parmi les `max` photos les plus récentes, les plus
@@ -65,6 +98,7 @@
  *   - Une photo qui vient d'être ajoutée au dossier passe tout de suite.
  *   - Tap simple : plein écran, puis photo suivante.
  *   - Double tap : les `recentes` dernières photos dans l'ordre, puis retour à l'aléatoire.
+ *   - La nuit : grande horloge sombre ; un tap réveille les photos 10 minutes.
  *
  * JavaScript volontairement en ES5 pour les vieux navigateurs Android.
  */
@@ -80,6 +114,14 @@ function entier(nom, defaut, min) {
   var v = parseInt(param(nom, String(defaut)), 10);
   return isNaN(v) ? defaut : Math.max(min, v);
 }
+function plageNuit(v) {
+  var m = /^(\d{1,2})-(\d{1,2})$/.exec(v || '');
+  return m ? { debut: +m[1], fin: +m[2] } : null;
+}
+function coordonnees(v) {
+  var m = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(v || '');
+  return m ? { lat: m[1], lon: m[2] } : null;
+}
 
 var cfg = {
   api: param('api', API_PAR_DEFAUT),
@@ -89,6 +131,11 @@ var cfg = {
   recentes: entier('recentes', 30, 1),
   maj: entier('maj', 15, 1) * 60000,
   horloge: param('horloge', '0') === '1',
+  date: param('date', '1') !== '0',
+  kenburns: param('kenburns', '1') !== '0',
+  nuit: plageNuit(param('nuit', '22-7')),
+  meteo: coordonnees(param('meteo', '')),
+  ville: param('ville', ''),
   fond: param('fond', '1') !== '0'
 };
 
@@ -97,8 +144,39 @@ var connues = null;   // ids déjà vus (null avant le premier chargement)
 var file = [];        // file d'attente : { photo, mode }
 var couches = [document.getElementById('a'), document.getElementById('b')];
 var active = 0, minuteur = null, actuelle = null;
-var msg = document.getElementById('message');
-var bandeau = document.getElementById('bandeau');
+var enNuit = false, reveilJusqua = 0;
+var $ = function (id) { return document.getElementById(id); };
+var msg = $('message'), bandeau = $('bandeau');
+
+function deux(n) { return ('0' + n).slice(-2); }
+
+/* ---------- Dates ---------- */
+
+var MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
+            'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+var JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+// "2025-12-24T18:03:00" (heure locale) ou ISO avec Z -> Date
+function lireDate(s) {
+  if (!s) return null;
+  if (/Z$|[+\-]\d{2}:?\d{2}$/.test(s)) { var d = new Date(s); return isNaN(d) ? null : d; }
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null;
+}
+
+function texteDate(p) {
+  var d = lireDate(p.prise) || lireDate(p.date);
+  if (!d) return '';
+  var auj = new Date(); auj.setHours(0, 0, 0, 0);
+  var jour = new Date(d.getTime()); jour.setHours(0, 0, 0, 0);
+  var ecart = Math.round((auj - jour) / 86400000);
+  if (ecart === 0) return "Aujourd'hui";
+  if (ecart === 1) return 'Hier';
+  if (ecart > 1 && ecart < 7) return 'Il y a ' + ecart + ' jours';
+  return d.getDate() + (d.getDate() === 1 ? 'er' : '') + ' ' + MOIS[d.getMonth()] + ' ' + d.getFullYear();
+}
+
+/* ---------- Liste des photos ---------- */
 
 function urlImage(id) {
   var largeur = Math.min(2560, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
@@ -163,57 +241,76 @@ function majPhotos(liste) {
   }
 }
 
-function chargerListe(ensuite) {
-  var url = cfg.api + (cfg.api.indexOf('?') < 0 ? '?' : '&') +
-            (cfg.dossier ? 'dossier=' + encodeURIComponent(cfg.dossier) + '&' : '') + 't=' + Date.now();
+function charger(url, ok, ko) {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', url);
   xhr.timeout = 30000;
   xhr.onload = function () {
-    try {
-      var r = JSON.parse(xhr.responseText);
-      if (r.erreur) throw new Error(r.erreur);
-      if (r.photos && r.photos.length) {
-        majPhotos(r.photos);
-        msg.style.display = 'none';
-      } else if (!photos.length) {
-        msg.textContent = 'Aucune photo dans le dossier.';
-      }
-    } catch (e) {
-      if (!photos.length) msg.textContent = 'Erreur : ' + e.message;
-    }
-    if (ensuite) ensuite();
+    var r;
+    try { r = JSON.parse(xhr.responseText); } catch (e) { return ko(e); }
+    ok(r);
   };
-  // Hors ligne : on garde la liste actuelle et on réessaiera plus tard.
-  xhr.onerror = xhr.ontimeout = function () {
-    if (!photos.length) msg.textContent = 'Pas de connexion, nouvel essai dans 1 min…';
-    if (ensuite) ensuite();
-  };
+  xhr.onerror = xhr.ontimeout = function () { ko(null); };
   xhr.send();
 }
 
+function chargerListe(ensuite) {
+  var url = cfg.api + (cfg.api.indexOf('?') < 0 ? '?' : '&') +
+            (cfg.dossier ? 'dossier=' + encodeURIComponent(cfg.dossier) + '&' : '') + 't=' + Date.now();
+  charger(url, function (r) {
+    if (r.erreur) { if (!photos.length) msg.textContent = 'Erreur : ' + r.erreur; }
+    else if (r.photos && r.photos.length) { majPhotos(r.photos); msg.style.display = 'none'; }
+    else if (!photos.length) msg.textContent = 'Aucune photo dans le dossier.';
+    if (ensuite) ensuite();
+  }, function (e) {
+    // Hors ligne : on garde la liste actuelle et on réessaiera plus tard.
+    if (!photos.length) msg.textContent = e ? 'Réponse illisible du script.' : 'Pas de connexion, nouvel essai dans 1 min…';
+    if (ensuite) ensuite();
+  });
+}
+
+/* ---------- Affichage ---------- */
+
 function afficherBandeau(texte) {
-  if (texte) { bandeau.textContent = texte; bandeau.className = 'visible'; }
-  else bandeau.className = '';
+  if (texte) { bandeau.textContent = texte; bandeau.className = 'info visible'; }
+  else bandeau.className = 'info';
+}
+
+function lancerKenBurns(el) {
+  var anim = 'none';
+  if (cfg.kenburns) {
+    var origines = ['0% 0%', '100% 0%', '0% 100%', '100% 100%', '50% 50%', '30% 60%', '70% 40%'];
+    var o = origines[Math.floor(Math.random() * origines.length)];
+    el.style.webkitTransformOrigin = el.style.transformOrigin = o;
+    anim = (Math.random() < 0.7 ? 'kb-in' : 'kb-out') + ' ' + (cfg.duree / 1000 + 2) + 's linear forwards';
+  }
+  el.style.webkitAnimation = el.style.animation = 'none';
+  void el.offsetWidth; // force le redémarrage de l'animation
+  el.style.webkitAnimation = el.style.animation = anim;
 }
 
 function suivante() {
   clearTimeout(minuteur);
+  if (verifierNuit()) return;
   if (!photos.length) { minuteur = setTimeout(demarrer, 60000); return; }
   if (!file.length) file = tourAleatoire();
 
   var el = file.shift(), p = el.photo, url = urlImage(p.id), img = new Image();
   img.onload = function () {
+    if (enNuit) return;
     var prochaine = couches[1 - active];
     prochaine.style.backgroundImage = 'url("' + url + '")';
+    lancerKenBurns(prochaine);
     prochaine.className = 'couche visible';
     couches[active].className = 'couche';
-    if (cfg.fond) document.getElementById('flou').style.backgroundImage = 'url("' + url + '")';
+    if (cfg.fond) $('flou').style.backgroundImage = 'url("' + url + '")';
     active = 1 - active;
     actuelle = p;
-    if (el.mode === 'recentes') afficherBandeau('Dernières photos · ' + el.rang + '/' + el.total);
-    else if (el.mode === 'nouvelle') afficherBandeau('Nouvelle photo');
-    else afficherBandeau('');
+
+    var d = cfg.date ? texteDate(p) : '';
+    if (el.mode === 'recentes') afficherBandeau((d ? d + ' · ' : '') + el.rang + '/' + el.total);
+    else if (el.mode === 'nouvelle') afficherBandeau('Nouvelle photo' + (d ? ' · ' + d : ''));
+    else afficherBandeau(d);
     minuteur = setTimeout(suivante, cfg.duree);
   };
   img.onerror = function () { minuteur = setTimeout(suivante, 2000); }; // photo illisible : on passe
@@ -234,21 +331,95 @@ function demarrer() {
   chargerListe(function () { suivante(); });
 }
 
+/* ---------- Mode nuit ---------- */
+
+function estNuit() {
+  if (!cfg.nuit || Date.now() < reveilJusqua) return false;
+  var h = new Date().getHours(), n = cfg.nuit;
+  return n.debut > n.fin ? (h >= n.debut || h < n.fin) : (h >= n.debut && h < n.fin);
+}
+
+function dessinerNuit() {
+  var d = new Date(), bloc = document.querySelector('#nuit .bloc');
+  bloc.querySelector('.heure').textContent = d.getHours() + ':' + deux(d.getMinutes());
+  bloc.querySelector('.jour').textContent = JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()];
+  // Déplace l'horloge toutes les 10 minutes pour ne pas marquer l'écran.
+  bloc.style.top = (15 + (Math.floor(d.getMinutes() / 10) * 11) % 50) + '%';
+}
+
+// Renvoie true si on est (ou passe) en mode nuit.
+function verifierNuit() {
+  var nuit = estNuit();
+  if (nuit && !enNuit) {
+    enNuit = true;
+    clearTimeout(minuteur);
+    $('nuit').style.display = 'block';
+    afficherBandeau('');
+  } else if (!nuit && enNuit) {
+    enNuit = false;
+    $('nuit').style.display = 'none';
+    suivante();
+  }
+  if (enNuit) dessinerNuit();
+  return enNuit;
+}
+setInterval(verifierNuit, 30000);
+
+/* ---------- Météo (Open-Meteo, sans clé) ---------- */
+
+function temps(code, jour) {
+  if (code === 0) return jour === 0 ? ['🌙', 'Ciel clair'] : ['☀️', 'Ensoleillé'];
+  if (code === 1) return jour === 0 ? ['🌙', 'Peu nuageux'] : ['🌤️', 'Peu nuageux'];
+  if (code === 2) return ['⛅', 'Éclaircies'];
+  if (code === 3) return ['☁️', 'Couvert'];
+  if (code === 45 || code === 48) return ['🌫️', 'Brouillard'];
+  if (code >= 51 && code <= 57) return ['🌦️', 'Bruine'];
+  if (code >= 61 && code <= 67) return ['🌧️', 'Pluie'];
+  if (code >= 71 && code <= 77) return ['❄️', 'Neige'];
+  if (code >= 80 && code <= 82) return ['🌦️', 'Averses'];
+  if (code === 85 || code === 86) return ['🌨️', 'Averses de neige'];
+  if (code >= 95) return ['⛈️', 'Orage'];
+  return ['', ''];
+}
+
+function chargerMeteo() {
+  if (!cfg.meteo) return;
+  var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + cfg.meteo.lat +
+    '&longitude=' + cfg.meteo.lon +
+    '&current=temperature_2m,weather_code,is_day' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
+    '&timezone=Europe%2FParis&forecast_days=2';
+  charger(url, function (r) {
+    if (!r.current || !r.daily) return;
+    var c = r.current, j = r.daily, t = temps(c.weather_code, c.is_day), dem = temps(j.weather_code[1], 1);
+    var html =
+      (cfg.ville ? '<div class="ville">' + cfg.ville.replace(/</g, '&lt;') + '</div>' : '') +
+      '<div class="temp">' + t[0] + ' ' + Math.round(c.temperature_2m) + '°</div>' +
+      '<div class="ligne">' + t[1] + ' · ' + Math.round(j.temperature_2m_min[0]) + '° / ' +
+        Math.round(j.temperature_2m_max[0]) + '°</div>' +
+      '<div class="demain">Demain ' + dem[0] + ' ' + Math.round(j.temperature_2m_min[1]) + '° / ' +
+        Math.round(j.temperature_2m_max[1]) + '°</div>';
+    var m = $('meteo');
+    m.innerHTML = html;
+    m.style.display = 'block';
+  }, function () { /* hors ligne : on garde l'affichage précédent */ });
+}
+if (cfg.meteo) { chargerMeteo(); setInterval(chargerMeteo, 30 * 60000); }
+
+/* ---------- Horloge, rafraîchissement, gestes ---------- */
+
 // Rafraîchit la liste régulièrement (nouvelles photos ajoutées au dossier).
 setInterval(function () { if (cfg.api) chargerListe(null); }, cfg.maj);
 
-// Horloge
 if (cfg.horloge) {
-  var h = document.getElementById('horloge');
+  var h = $('horloge');
   h.style.display = 'block';
-  var tic = function () {
-    var d = new Date();
-    h.textContent = d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2);
-  };
+  var tic = function () { var d = new Date(); h.textContent = d.getHours() + ':' + deux(d.getMinutes()); };
   tic(); setInterval(tic, 10000);
 }
 
 // Tap simple : plein écran, puis photo suivante. Double tap : dernières photos.
+// La nuit, un tap réveille les photos pendant 10 minutes.
 var dernierTap = 0, tapEnAttente = null;
 function pleinEcran() {
   var el = document.documentElement;
@@ -258,6 +429,12 @@ function pleinEcran() {
   return true;
 }
 document.body.addEventListener('click', function () {
+  if (enNuit) {
+    reveilJusqua = Date.now() + 10 * 60000;
+    pleinEcran();
+    verifierNuit();
+    return;
+  }
   var maintenant = Date.now();
   if (maintenant - dernierTap < 400) {
     clearTimeout(tapEnAttente);

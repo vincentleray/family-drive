@@ -21,13 +21,26 @@ Transforme une vieille tablette en cadre photo, alimenté par un dossier Google 
 
 ## Paramètres d'URL
 
-`api` (obligatoire), `dossier`, `duree` (s), `max` (photos récentes en rotation, défaut 50, 0 = toutes),
-`recentes` (photos du double tap, défaut 30), `maj` (min), `horloge=1`, `fond=0`.
+| Paramètre | Rôle | Défaut |
+|---|---|---|
+| `api` | URL `/exec` du script Apps Script (obligatoire) | — |
+| `dossier` | nom du dossier dans `DOSSIERS` | le premier |
+| `duree` | secondes par photo | 10 |
+| `max` | photos les plus récentes gardées en rotation (0 = toutes) | 50 |
+| `recentes` | photos montrées par un double tap | 30 |
+| `maj` | minutes entre deux rafraîchissements de la liste | 15 |
+| `horloge` | `1` pour afficher l'heure | 0 |
+| `date` | `0` pour masquer la date des photos | 1 |
+| `kenburns` | `0` pour désactiver le zoom lent | 1 |
+| `nuit` | plage du mode nuit (`22-7`), `0` pour désactiver | 22-7 |
+| `meteo` | `latitude,longitude` pour afficher la météo (Open-Meteo) | — |
+| `ville` | nom affiché au-dessus de la météo | — |
+| `fond` | `0` pour désactiver le fond flouté | 1 |
 
-## Utilisation
+Gestes : tap = plein écran puis photo suivante ; double tap = dernières photos ;
+la nuit, un tap réveille les photos 10 minutes.
 
-- Tap : plein écran, puis photo suivante.
-- Double tap : les 30 dernières photos dans l'ordre, puis retour à l'aléatoire.
-- Les photos récentes reviennent plus souvent ; une photo ajoutée au dossier passe en premier.
+La date affichée est la date de prise de vue (EXIF) si le service avancé
+« Drive API » est activé dans Apps Script, sinon la date d'ajout au dossier.
 
-Ex. : `https://vincentleray.github.io/family-drive/?api=https://script.google.com/macros/s/XXX/exec&dossier=famille&duree=8&horloge=1`
+Ex. : `https://vincentleray.github.io/family-drive/?api=https://script.google.com/macros/s/XXX/exec&horloge=1&meteo=LAT,LON&ville=NOM`

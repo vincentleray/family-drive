@@ -90,7 +90,7 @@
  *   ville     nom affiché au-dessus de la météo
  *   fond      0 pour désactiver le fond flouté
  *
- * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&horloge=1&meteo=48.85,2.35&ville=Paris
+ * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&horloge=1&meteo=47.84,-1.68&ville=Ma%20ville
  *
  * Fonctionnement :
  *   - Rotation aléatoire parmi les `max` photos les plus récentes, les plus
@@ -164,8 +164,19 @@ function lireDate(s) {
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null;
 }
 
+// Date de prise de vue lue dans le nom du fichier, quand l'appareil l'y met :
+//   PXL_20261206_093936844.jpg (Pixel, heure UTC)
+//   IMG_20250101_120000.jpg, 20250101_120000.jpg, Screenshot_20250101-120000.png (heure locale)
+function dateDuNom(nom) {
+  var m = /(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_\-](\d{2})(\d{2})(\d{2})/.exec(nom || '');
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return null;
+  if (/^PXL_/.test(nom))
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+}
+
 function texteDate(p) {
-  var d = lireDate(p.prise) || lireDate(p.date);
+  var d = lireDate(p.prise) || dateDuNom(p.nom) || lireDate(p.date);
   if (!d) return '';
   var auj = new Date(); auj.setHours(0, 0, 0, 0);
   var jour = new Date(d.getTime()); jour.setHours(0, 0, 0, 0);

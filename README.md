@@ -31,7 +31,6 @@ Transforme une vieille tablette en cadre photo, alimenté par un dossier Google 
 | `maj` | minutes entre deux rafraîchissements de la liste | 15 |
 | `horloge` | `1` pour afficher l'heure | 0 |
 | `date` | `0` pour masquer la date des photos | 1 |
-| `kenburns` | `0` pour désactiver le zoom lent | 1 |
 | `nuit` | plage du mode nuit (`22-7`), `0` pour désactiver | 22-7 |
 | `meteo` | `latitude,longitude` pour afficher la météo (Open-Meteo) | — |
 | `ville` | nom affiché au-dessus de la météo | — |

@@ -20,15 +20,9 @@
     position: absolute; top: 0; left: 0; width: 100%; height: 100%;
     background: transparent center / contain no-repeat;
     opacity: 0; -webkit-transition: opacity 1.5s ease; transition: opacity 1.5s ease;
-    will-change: transform, opacity;
   }
   .couche.visible { opacity: 1; }
 
-  /* Ken Burns : zoom lent, dans une direction tirée au hasard. */
-  @-webkit-keyframes kb-in   { from { -webkit-transform: scale(1);    } to { -webkit-transform: scale(1.12); } }
-  @keyframes         kb-in   { from { transform: scale(1);            } to { transform: scale(1.12); } }
-  @-webkit-keyframes kb-out  { from { -webkit-transform: scale(1.12); } to { -webkit-transform: scale(1);    } }
-  @keyframes         kb-out  { from { transform: scale(1.12);         } to { transform: scale(1); } }
 
   /* Infos par-dessus les photos */
   .info { position: absolute; z-index: 5; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
@@ -84,7 +78,6 @@
  *   maj       minutes entre deux rafraîchissements de la liste (défaut 15)
  *   horloge   1 pour afficher l'heure
  *   date      0 pour masquer la date des photos
- *   kenburns  0 pour désactiver le zoom lent
  *   nuit      plage du mode nuit, ex. 22-7 (défaut), 0 pour désactiver
  *   meteo     latitude,longitude pour afficher la météo (Open-Meteo, sans clé)
  *   ville     nom affiché au-dessus de la météo
@@ -132,7 +125,6 @@ var cfg = {
   maj: entier('maj', 15, 1) * 60000,
   horloge: param('horloge', '0') === '1',
   date: param('date', '1') !== '0',
-  kenburns: param('kenburns', '1') !== '0',
   nuit: plageNuit(param('nuit', '22-7')),
   meteo: coordonnees(param('meteo', '')),
   ville: param('ville', ''),
@@ -287,19 +279,6 @@ function afficherBandeau(texte) {
   else bandeau.className = 'info';
 }
 
-function lancerKenBurns(el) {
-  var anim = 'none';
-  if (cfg.kenburns) {
-    var origines = ['0% 0%', '100% 0%', '0% 100%', '100% 100%', '50% 50%', '30% 60%', '70% 40%'];
-    var o = origines[Math.floor(Math.random() * origines.length)];
-    el.style.webkitTransformOrigin = el.style.transformOrigin = o;
-    anim = (Math.random() < 0.7 ? 'kb-in' : 'kb-out') + ' ' + (cfg.duree / 1000 + 2) + 's linear forwards';
-  }
-  el.style.webkitAnimation = el.style.animation = 'none';
-  void el.offsetWidth; // force le redémarrage de l'animation
-  el.style.webkitAnimation = el.style.animation = anim;
-}
-
 function suivante() {
   clearTimeout(minuteur);
   if (verifierNuit()) return;
@@ -311,7 +290,6 @@ function suivante() {
     if (enNuit) return;
     var prochaine = couches[1 - active];
     prochaine.style.backgroundImage = 'url("' + url + '")';
-    lancerKenBurns(prochaine);
     prochaine.className = 'couche visible';
     couches[active].className = 'couche';
     if (cfg.fond) $('flou').style.backgroundImage = 'url("' + url + '")';

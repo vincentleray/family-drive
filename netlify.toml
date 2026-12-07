@@ -1,0 +1,9 @@
+# Site statique, pas de build.
+[build]
+  publish = "public"
+
+# La page doit toujours être fraîche (les réglages sont dans l'URL).
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Diaporama</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  .couche {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: #000 center / contain no-repeat;
+    opacity: 0; -webkit-transition: opacity 1.5s ease; transition: opacity 1.5s ease;
+  }
+  .couche.visible { opacity: 1; }
+  #flou {
+    position: absolute; top: -5%; left: -5%; width: 110%; height: 110%;
+    background: center / cover no-repeat; -webkit-filter: blur(30px) brightness(.5);
+    filter: blur(30px) brightness(.5);
+    -webkit-transition: background-image 1.5s; transition: background-image 1.5s;
+  }
+  #horloge {
+    position: absolute; right: 24px; bottom: 16px; color: #fff; z-index: 5;
+    font: 300 48px/1 sans-serif; text-shadow: 0 2px 8px rgba(0,0,0,.7); display: none;
+  }
+  #message {
+    position: absolute; top: 50%; left: 0; right: 0; text-align: center; z-index: 5;
+    color: #aaa; font: 18px sans-serif; -webkit-transform: translateY(-50%); transform: translateY(-50%);
+  }
+</style>
+</head>
+<body>
+<div id="flou"></div>
+<div class="couche" id="a"></div>
+<div class="couche" id="b"></div>
+<div id="horloge"></div>
+<div id="message">Chargement…</div>
+
+<script>
+/*
+ * Paramètres d'URL (tous facultatifs) :
+ *   api      URL /exec du script Apps Script (obligatoire)
+ *   dossier  nom du dossier tel que défini dans DOSSIERS côté script
+ *   duree    secondes par photo (défaut 10)
+ *   ordre    "aleatoire" (défaut) ou "recent"
+ *   maj      minutes entre deux rafraîchissements de la liste (défaut 15)
+ *   horloge  1 pour afficher l'heure
+ *   fond     0 pour désactiver le fond flouté
+ *
+ * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&dossier=famille&duree=8&horloge=1
+ *
+ * JavaScript volontairement en ES5 pour les vieux navigateurs Android.
+ */
+// Volontairement vide : l'URL du script est passée dans le lien (?api=...),
+// pour ne pas la publier dans le dépôt.
+var API_PAR_DEFAUT = '';
+
+function param(nom, defaut) {
+  var m = new RegExp('[?&]' + nom + '=([^&]*)').exec(location.search);
+  return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : defaut;
+}
+
+var cfg = {
+  api: param('api', API_PAR_DEFAUT),
+  dossier: param('dossier', ''),
+  duree: Math.max(3, parseInt(param('duree', '10'), 10) || 10) * 1000,
+  ordre: param('ordre', 'aleatoire'),
+  maj: Math.max(1, parseInt(param('maj', '15'), 10) || 15) * 60000,
+  horloge: param('horloge', '0') === '1',
+  fond: param('fond', '1') !== '0'
+};
+
+var photos = [], file = [], couches = [document.getElementById('a'), document.getElementById('b')];
+var active = 0, minuteur = null;
+var msg = document.getElementById('message');
+
+function urlImage(id) {
+  var largeur = Math.min(2560, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+  return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + largeur;
+}
+
+function melanger(t) {
+  for (var i = t.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1)), x = t[i]; t[i] = t[j]; t[j] = x;
+  }
+  return t;
+}
+
+function remplirFile() {
+  file = photos.slice();
+  if (cfg.ordre === 'aleatoire') melanger(file);
+}
+
+function chargerListe(ensuite) {
+  var url = cfg.api + (cfg.api.indexOf('?') < 0 ? '?' : '&') +
+            (cfg.dossier ? 'dossier=' + encodeURIComponent(cfg.dossier) + '&' : '') + 't=' + Date.now();
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', url);
+  xhr.timeout = 30000;
+  xhr.onload = function () {
+    try {
+      var r = JSON.parse(xhr.responseText);
+      if (r.erreur) throw new Error(r.erreur);
+      if (r.photos && r.photos.length) {
+        photos = r.photos;
+        msg.style.display = 'none';
+      } else if (!photos.length) {
+        msg.textContent = 'Aucune photo dans le dossier.';
+      }
+    } catch (e) {
+      if (!photos.length) msg.textContent = 'Erreur : ' + e.message;
+    }
+    if (ensuite) ensuite();
+  };
+  // Hors ligne : on garde la liste actuelle et on réessaiera plus tard.
+  xhr.onerror = xhr.ontimeout = function () {
+    if (!photos.length) msg.textContent = 'Pas de connexion, nouvel essai dans 1 min…';
+    if (ensuite) ensuite();
+  };
+  xhr.send();
+}
+
+function suivante() {
+  clearTimeout(minuteur);
+  if (!photos.length) { minuteur = setTimeout(demarrer, 60000); return; }
+  if (!file.length) remplirFile();
+
+  var p = file.shift(), url = urlImage(p.id), img = new Image();
+  img.onload = function () {
+    var prochaine = couches[1 - active];
+    prochaine.style.backgroundImage = 'url("' + url + '")';
+    prochaine.className = 'couche visible';
+    couches[active].className = 'couche';
+    if (cfg.fond) document.getElementById('flou').style.backgroundImage = 'url("' + url + '")';
+    active = 1 - active;
+    minuteur = setTimeout(suivante, cfg.duree);
+  };
+  img.onerror = function () { minuteur = setTimeout(suivante, 2000); }; // photo illisible : on passe
+  img.src = url;
+}
+
+function demarrer() {
+  if (!cfg.api) { msg.textContent = 'Paramètre « api » manquant dans le lien.'; return; }
+  chargerListe(function () { remplirFile(); suivante(); });
+}
+
+// Rafraîchit la liste régulièrement (nouvelles photos ajoutées au dossier).
+setInterval(function () { if (cfg.api) chargerListe(null); }, cfg.maj);
+
+// Horloge
+if (cfg.horloge) {
+  var h = document.getElementById('horloge');
+  h.style.display = 'block';
+  var tic = function () {
+    var d = new Date();
+    h.textContent = d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2);
+  };
+  tic(); setInterval(tic, 10000);
+}
+
+// Toucher l'écran : plein écran, puis photo suivante.
+document.body.addEventListener('click', function () {
+  var el = document.documentElement;
+  var fs = document.fullscreenElement || document.webkitFullscreenElement;
+  if (!fs) {
+    if (el.requestFullscreen) el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  } else {
+    suivante();
+  }
+});
+
+// Rechargement complet une fois par nuit (évite les fuites mémoire sur un vieux navigateur).
+setTimeout(function () { location.reload(); }, 24 * 3600 * 1000);
+
+demarrer();
+</script>
+</body>
+</html>

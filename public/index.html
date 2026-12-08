@@ -86,8 +86,9 @@
  * Ex. : ?api=https://script.google.com/macros/s/XXX/exec&horloge=1&meteo=47.84,-1.68&ville=Ma%20ville
  *
  * Fonctionnement :
- *   - Rotation aléatoire parmi les `max` photos les plus récentes, les plus
- *     récentes revenant plus souvent (poids 3 / 2 / 1 selon leur rang).
+ *   - Rotation aléatoire « en pile » parmi les `max` photos les plus récentes
+ *     (selon la date de prise de vue) : aucune photo ne repasse avant que toutes
+ *     les autres soient passées.
  *   - Une photo qui vient d'être ajoutée au dossier passe tout de suite.
  *   - Tap simple : plein écran, puis photo suivante.
  *   - Double tap : les `recentes` dernières photos dans l'ordre, puis retour à l'aléatoire.
@@ -156,19 +157,33 @@ function lireDate(s) {
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null;
 }
 
-// Date de prise de vue lue dans le nom du fichier, quand l'appareil l'y met :
-//   PXL_20261206_093936844.jpg (Pixel, heure UTC)
-//   IMG_20250101_120000.jpg, 20250101_120000.jpg, Screenshot_20250101-120000.png (heure locale)
+// Date lue dans le nom du fichier, pour les photos sans EXIF
+// (WhatsApp supprime les métadonnées : le nom garde la date d'envoi) :
+//   PHOTO-2026-12-04-20-57-31.jpg            (export WhatsApp iPhone / Mac)
+//   WhatsApp Image 2026-12-04 at 20.57.31.jpeg (WhatsApp Web / ordinateur)
+//   IMG-20261204-WA0012.jpg                  (WhatsApp Android, jour seulement)
+//   PXL_20261206_093936844.jpg               (Pixel, heure UTC)
+//   IMG_20250101_120000.jpg, Screenshot_20250101-120000.png (heure locale)
 function dateDuNom(nom) {
-  var m = /(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_\-](\d{2})(\d{2})(\d{2})/.exec(nom || '');
+  nom = nom || '';
+  var m = /(20\d{2})-(\d{2})-(\d{2})(?:-| at )(\d{2})[-.](\d{2})[-.](\d{2})/.exec(nom);
+  if (!m) m = /(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_\-](\d{2})(\d{2})(\d{2})/.exec(nom);
+  if (!m) { m = /(20\d{2})(\d{2})(\d{2})-WA\d/.exec(nom); if (m) m = m.concat(['12', '00', '00']); }
   if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return null;
   if (/^PXL_/.test(nom))
     return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
   return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
 }
 
+// Date de la photo : EXIF, sinon nom du fichier. Jamais la date d'ajout au
+// dossier, qui ne dit rien de la photo (null si inconnue).
+function datePhoto(p) {
+  if (p._d === undefined) p._d = lireDate(p.prise) || dateDuNom(p.nom) || null;
+  return p._d;
+}
+
 function texteDate(p) {
-  var d = lireDate(p.prise) || dateDuNom(p.nom) || lireDate(p.date);
+  var d = datePhoto(p);
   if (!d) return '';
   var auj = new Date(); auj.setHours(0, 0, 0, 0);
   var jour = new Date(d.getTime()); jour.setHours(0, 0, 0, 0);
@@ -193,24 +208,10 @@ function melanger(t) {
   return t;
 }
 
-// Poids selon le rang : les 10 plus récentes 3x, les 20 suivantes 2x, le reste 1x.
-function poids(rang) { return rang < 10 ? 3 : (rang < 30 ? 2 : 1); }
-
-// Un tour aléatoire où les photos récentes apparaissent plus souvent,
-// sans jamais montrer deux fois la même photo d'affilée.
+// Une pile mélangée : chaque photo y est une seule fois. Elle n'est
+// reconstituée qu'une fois vide, donc aucune photo ne repasse avant les autres.
 function tourAleatoire() {
-  var tour = [], i, k;
-  for (i = 0; i < photos.length; i++)
-    for (k = 0; k < poids(i); k++) tour.push(photos[i]);
-  melanger(tour);
-  for (i = 1; i < tour.length; i++) {
-    if (tour[i].id !== tour[i - 1].id) continue;
-    for (k = i + 1; k < tour.length; k++) {
-      if (tour[k].id !== tour[i].id && (k + 1 >= tour.length || tour[k + 1].id !== tour[i].id)) {
-        var x = tour[i]; tour[i] = tour[k]; tour[k] = x; break;
-      }
-    }
-  }
+  var tour = melanger(photos.slice()), i;
   if (actuelle && tour.length > 1 && tour[0].id === actuelle.id) tour.push(tour.shift());
   var sortie = [];
   for (i = 0; i < tour.length; i++) sortie.push({ photo: tour[i], mode: 'aleatoire' });
@@ -222,17 +223,26 @@ function retirerDeFile(id) {
 }
 
 // Applique une nouvelle liste reçue du script.
+// Moment de référence pour « récent » : date de la photo, sinon date d'ajout.
+function moment(p) {
+  var d = datePhoto(p) || lireDate(p.date);
+  return d ? d.getTime() : 0;
+}
+
 function majPhotos(liste) {
-  liste.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
+  var toutes = {}, i;
+  for (i = 0; i < liste.length; i++) toutes[liste[i].id] = true;
+
+  liste.sort(function (a, b) { return moment(b) - moment(a); });
   if (cfg.max > 0) liste = liste.slice(0, cfg.max);
 
-  var ids = {}, i, nouvelles = [];
+  var ids = {}, nouvelles = [];
   for (i = 0; i < liste.length; i++) {
     ids[liste[i].id] = true;
     if (connues && !connues[liste[i].id]) nouvelles.push(liste[i]);
   }
   photos = liste;
-  connues = ids;
+  connues = toutes;
 
   // Retire de la file les photos supprimées ou sorties des `max` plus récentes.
   for (i = file.length - 1; i >= 0; i--) if (!ids[file[i].photo.id]) file.splice(i, 1);
@@ -309,9 +319,15 @@ function suivante() {
 // Double tap : les N dernières photos dans l'ordre, puis retour à l'aléatoire.
 function montrerRecentes() {
   if (!photos.length) return;
-  var n = Math.min(cfg.recentes, photos.length);
-  file = [];
-  for (var i = 0; i < n; i++) file.push({ photo: photos[i], mode: 'recentes', rang: i + 1, total: n });
+  var n = Math.min(cfg.recentes, photos.length), i, montrees = {}, recentes = [];
+  for (i = 0; i < n; i++) {
+    montrees[photos[i].id] = true;
+    recentes.push({ photo: photos[i], mode: 'recentes', rang: i + 1, total: n });
+  }
+  // On reprend ensuite la pile en cours, sans les photos qu'on vient de montrer.
+  var reste = [];
+  for (i = 0; i < file.length; i++) if (!montrees[file[i].photo.id] && file[i].mode !== 'recentes') reste.push(file[i]);
+  file = recentes.concat(reste);
   suivante();
 }
 

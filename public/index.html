@@ -73,7 +73,7 @@
  *   api       URL /exec du script Apps Script (obligatoire)
  *   dossier   nom du dossier tel que défini dans DOSSIERS côté script
  *   duree     secondes par photo (défaut 10)
- *   max       nombre de photos les plus récentes gardées en rotation (défaut 50, 0 = toutes)
+ *   max       limite la rotation aux N photos les plus récentes (défaut 0 = toutes)
  *   recentes  nombre de photos montrées par un double tap (défaut 30)
  *   maj       minutes entre deux rafraîchissements de la liste (défaut 15)
  *   horloge   1 pour afficher l'heure
@@ -121,7 +121,7 @@ var cfg = {
   api: param('api', API_PAR_DEFAUT),
   dossier: param('dossier', ''),
   duree: entier('duree', 10, 3) * 1000,
-  max: entier('max', 50, 0),
+  max: entier('max', 0, 0),
   recentes: entier('recentes', 30, 1),
   maj: entier('maj', 15, 1) * 60000,
   horloge: param('horloge', '0') === '1',

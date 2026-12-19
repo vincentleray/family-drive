@@ -25,7 +25,7 @@ Transforme une vieille tablette en cadre photo, alimenté par un dossier Google 
 |---|---|---|
 | `api` | URL `/exec` du script Apps Script (obligatoire) | — |
 | `dossier` | nom du dossier dans `DOSSIERS` | le premier |
-| `duree` | secondes par photo | 10 |
+| `duree` | secondes par photo | 20 |
 | `max` | limite la rotation aux N photos les plus récentes (0 = toutes) | 0 |
 | `recentes` | photos montrées par un double tap | 30 |
 | `maj` | minutes entre deux rafraîchissements de la liste | 15 |
